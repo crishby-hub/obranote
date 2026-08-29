@@ -2058,6 +2058,7 @@ function anadirFotos(files, destino, alTerminar){
 var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 var rec = null, grabando = false, textoFijo = "", micListo = false;
 var reinicios = 0, huboResultado = false, silencioT = null;
+var textoBase = "", textoSesion = "";
 var LANGS = ["es-EC","es-MX","es-ES"], langIdx = 0;
 
 var HTML_SALIR =
@@ -2154,11 +2155,23 @@ function toggleVoz(){
   reinicios = 0; huboResultado = false;
   arrancarVoz();
 }
+function juntar(a, b){
+  a = (a || "").trim(); b = (b || "").trim();
+  if (!b) return a;
+  if (!a) return b;
+  if (b.indexOf(a) === 0) return b;      /* b ya incluye a */
+  if (a.indexOf(b) > -1) return a;       /* repetición exacta */
+  return a + " " + b;
+}
 function pararVoz(msg){
   grabando = false;
   clearTimeout(silencioT);
   try{ if (rec) rec.abort(); }catch(e){}
   estadoMic(false);
+  textoBase = ($("txtIn").value || "").trim();
+  textoSesion = "";
+  /* el texto vive en el cuadro editable: no lo repetimos arriba */
+  pintarTranscript("");
   if (msg) toast(msg);
 }
 function avisoDictado(txt){
@@ -2184,13 +2197,23 @@ function arrancarVoz(){
       rec.onresult = function(e){
         huboResultado = true; reinicios = 0;
         clearTimeout(silencioT);
-        var interim = "";
-        for (var i = e.resultIndex; i < e.results.length; i++){
+        /* Android reenvía la misma frase una y otra vez. Si se fuera sumando
+           evento a evento saldría "las las las…", así que el texto de esta
+           sesión se reconstruye entero desde e.results en cada aviso. */
+        var finales = "", interim = "", i;
+        for (i = 0; i < e.results.length; i++){
           var tr = e.results[i][0].transcript;
-          if (e.results[i].isFinal) textoFijo = (textoFijo + " " + tr).trim();
-          else interim += tr;
+          if (e.results[i].isFinal) finales += tr + " ";
+          else interim += tr + " ";
         }
-        var full = (textoFijo + " " + interim).trim();
+        var nuevaSesion = finales.replace(/\s+/g, " ").trim();
+        /* Si la lista se reinicia a mitad de sesión, lo dictado antes
+           pasa a la base en vez de perderse. */
+        if (nuevaSesion && textoSesion && nuevaSesion.indexOf(textoSesion) !== 0)
+          textoBase = juntar(textoBase, textoSesion);
+        if (nuevaSesion) textoSesion = nuevaSesion;
+        textoFijo = juntar(textoBase, textoSesion);
+        var full = juntar(textoFijo, interim.replace(/\s+/g, " ").trim());
         $("transcript").textContent = full;
         $("txtIn").value = textoFijo;
         borrador.texto = textoFijo; guardarBorrador();
@@ -2234,6 +2257,8 @@ function arrancarVoz(){
                        "o escribe la novedad abajo.");
           return;
         }
+        textoBase = juntar(textoBase, textoSesion);
+        textoSesion = "";
         reinicios++;
         if (reinicios > 8){
           pararVoz("");
@@ -2248,7 +2273,9 @@ function arrancarVoz(){
       };
     }
     rec.lang = LANGS[langIdx] || "es-EC";
-    textoFijo = ($("txtIn").value || "").trim();
+    textoBase = ($("txtIn").value || "").trim();
+    textoSesion = "";
+    textoFijo = textoBase;
     grabando = true;
     rec.start();
   }catch(e){
