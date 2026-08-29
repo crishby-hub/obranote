@@ -2159,16 +2159,35 @@ function juntar(a, b){
   a = (a || "").trim(); b = (b || "").trim();
   if (!b) return a;
   if (!a) return b;
-  if (b.indexOf(a) === 0) return b;      /* b ya incluye a */
-  if (a.indexOf(b) > -1) return a;       /* repetición exacta */
+  if (b.indexOf(a) === 0) return b;                               /* b extiende a */
+  if (a.length >= b.length && a.slice(a.length - b.length) === b) return a;  /* a ya termina en b */
   return a + " " + b;
+}
+/* Android reenvía la frase en trozos crecientes y a veces los deja todos en
+   la lista: "voy / voy a / voy a hablar". Esto colapsa cualquier secuencia de
+   hasta 8 palabras repetida inmediatamente después de sí misma. */
+function limpiarRepeticiones(t){
+  var w = String(t || "").trim().split(/\s+/);
+  if (w.length < 2) return String(t || "").trim();
+  for (var n = 8; n >= 1; n--){
+    var i = 0;
+    while (i + 2 * n <= w.length){
+      var x = w.slice(i, i + n).join(" ").toLowerCase();
+      var y = w.slice(i + n, i + 2 * n).join(" ").toLowerCase();
+      if (x === y) w.splice(i + n, n);
+      else i++;
+    }
+  }
+  return w.join(" ");
 }
 function pararVoz(msg){
   grabando = false;
   clearTimeout(silencioT);
   try{ if (rec) rec.abort(); }catch(e){}
   estadoMic(false);
-  textoBase = ($("txtIn").value || "").trim();
+  textoBase = limpiarRepeticiones(($("txtIn").value || "").trim());
+  $("txtIn").value = textoBase;
+  borrador.texto = textoBase; guardarBorrador();
   textoSesion = "";
   /* el texto vive en el cuadro editable: no lo repetimos arriba */
   pintarTranscript("");
@@ -2200,20 +2219,22 @@ function arrancarVoz(){
         /* Android reenvía la misma frase una y otra vez. Si se fuera sumando
            evento a evento saldría "las las las…", así que el texto de esta
            sesión se reconstruye entero desde e.results en cada aviso. */
-        var finales = "", interim = "", i;
+        var sesion = "", interim = "", i;
         for (i = 0; i < e.results.length; i++){
-          var tr = e.results[i][0].transcript;
-          if (e.results[i].isFinal) finales += tr + " ";
-          else interim += tr + " ";
+          var tr = (e.results[i][0].transcript || "").trim();
+          if (!tr) continue;
+          /* los finales se pliegan; del provisional solo vale la última hipótesis */
+          if (e.results[i].isFinal) sesion = juntar(sesion, tr);
+          else interim = tr;
         }
-        var nuevaSesion = finales.replace(/\s+/g, " ").trim();
+        var nuevaSesion = limpiarRepeticiones(sesion);
         /* Si la lista se reinicia a mitad de sesión, lo dictado antes
            pasa a la base en vez de perderse. */
         if (nuevaSesion && textoSesion && nuevaSesion.indexOf(textoSesion) !== 0)
           textoBase = juntar(textoBase, textoSesion);
         if (nuevaSesion) textoSesion = nuevaSesion;
-        textoFijo = juntar(textoBase, textoSesion);
-        var full = juntar(textoFijo, interim.replace(/\s+/g, " ").trim());
+        textoFijo = limpiarRepeticiones(juntar(textoBase, textoSesion));
+        var full = limpiarRepeticiones(juntar(textoFijo, interim));
         $("transcript").textContent = full;
         $("txtIn").value = textoFijo;
         borrador.texto = textoFijo; guardarBorrador();
