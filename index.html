@@ -217,6 +217,9 @@ label.fld{display:block}
 .chip.u-alta[aria-pressed="true"]{background:var(--alta);border-color:var(--alta);color:#fff}
 .chip.u-baja[aria-pressed="true"]{background:var(--baja);border-color:var(--baja);color:#fff}
 
+.nivel{height:12px;border-radius:6px;background:var(--surface-2);border:1px solid var(--line);
+  overflow:hidden;margin:8px 0}
+.nivel i{display:block;height:100%;width:0%;background:var(--baja);transition:width .08s linear}
 .audio-row{display:flex;align-items:center;gap:10px;border:1px solid var(--line);
   border-radius:var(--r);background:var(--surface-2);padding:10px 12px}
 .audio-row audio{flex:1;min-width:0;height:38px}
@@ -554,6 +557,7 @@ dialog::backdrop{background:rgba(0,0,0,.55)}
           <div class="eyebrow" style="margin-bottom:4px">Diagnóstico de este dispositivo</div>
           <div id="diag"></div>
           <button class="btn ghost wide" id="btnProbarMic" style="margin-top:10px">Probar micrófono ahora</button>
+          <div class="nivel" id="nivelMic" hidden><i></i></div>
           <p class="note" id="micRes" style="margin:8px 0 0"></p>
         </div>
 
@@ -2053,6 +2057,7 @@ function anadirFotos(files, destino, alTerminar){
 /* ── 8. Voz: dictado y nota de voz ─────────────────────────────── */
 var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 var rec = null, grabando = false, textoFijo = "", micListo = false;
+var reinicios = 0, huboResultado = false, silencioT = null;
 var LANGS = ["es-EC","es-MX","es-ES"], langIdx = 0;
 
 var HTML_SALIR =
@@ -2138,21 +2143,47 @@ function estadoMic(on){
 }
 function toggleVoz(){
   if (!SR) return;
-  if (grabando){ grabando = false; try{ rec.stop(); }catch(e){} estadoMic(false); return; }
+  if (grabando){ pararVoz("Dictado detenido."); return; }
+  if (mrOn){ toast("Primero detén la nota de voz."); return; }
   if (!navigator.onLine){
     toast("El dictado necesita internet. Graba una nota de voz.");
     pintarAvisoMarco(); return;
   }
-  pedirMicrofono().then(arrancarVoz);
+  /* Sin getUserMedia previo: el reconocedor pide su propio permiso y
+     abrir/cerrar otro stream antes lo deja sin audio en Android. */
+  reinicios = 0; huboResultado = false;
+  arrancarVoz();
+}
+function pararVoz(msg){
+  grabando = false;
+  clearTimeout(silencioT);
+  try{ if (rec) rec.abort(); }catch(e){}
+  estadoMic(false);
+  if (msg) toast(msg);
+}
+function avisoDictado(txt){
+  var n = $("micNote");
+  if (n) n.textContent = txt;
 }
 function arrancarVoz(){
   try{
     if (!rec){
       rec = new SR();
       rec.interimResults = true;
-      rec.continuous = false;      // sin efecto en Android, perjudicial en iOS
-      rec.onstart = function(){ estadoMic(true); };
+      rec.continuous = true;   /* menos cortes = menos pitidos de reinicio */
+      rec.maxAlternatives = 1;
+      rec.onstart = function(){
+        estadoMic(true);
+        avisoDictado("Escuchando… habla normal, a 20-30 cm del teléfono.");
+        clearTimeout(silencioT);
+        silencioT = setTimeout(function(){
+          if (grabando && !huboResultado)
+            avisoDictado("Todavía no escucho nada. Acércate al micrófono o revisa que la app tenga permiso.");
+        }, 7000);
+      };
       rec.onresult = function(e){
+        huboResultado = true; reinicios = 0;
+        clearTimeout(silencioT);
         var interim = "";
         for (var i = e.resultIndex; i < e.results.length; i++){
           var tr = e.results[i][0].transcript;
@@ -2163,35 +2194,67 @@ function arrancarVoz(){
         $("transcript").textContent = full;
         $("txtIn").value = textoFijo;
         borrador.texto = textoFijo; guardarBorrador();
+        avisoDictado("Escuchando… toca «Detener» cuando termines.");
       };
       rec.onerror = function(ev){
         var e = ev.error;
-        if (e === "no-speech" || e === "aborted") return;
-        grabando = false; estadoMic(false);
+        if (e === "no-speech") return;          /* lo maneja onend */
+        if (e === "aborted") return;
         if (e === "not-allowed" || e === "service-not-allowed"){
+          pararVoz("");
+          avisoDictado("El teléfono no dio permiso de micrófono. Ábrelo en los ajustes del navegador y vuelve a intentarlo.");
           toast(enMarco() ? "El micrófono está bloqueado aquí. Abre la app en el navegador."
-                          : "Permite el micrófono en el navegador para dictar.");
+                          : "Permite el micrófono para dictar.");
           pintarAvisoMarco();
         } else if (e === "network"){
-          toast("Sin conexión para dictar. Graba una nota de voz.");
+          pararVoz("");
+          avisoDictado("El dictado necesita internet y no hay conexión. Usa «Grabar nota de voz».");
+          toast("Sin conexión para dictar.");
         } else if (e === "language-not-supported"){
           langIdx++;
-          if (langIdx < LANGS.length){ rec = null; toast("Probando " + LANGS[langIdx] + "…"); arrancarVoz(); }
-          else toast("El dictado en español no está disponible en este teléfono.");
+          if (langIdx < LANGS.length){
+            rec = null; toast("Probando " + LANGS[langIdx] + "…");
+            setTimeout(arrancarVoz, 250);
+          } else { pararVoz(""); avisoDictado("El dictado en español no está disponible en este teléfono."); }
         } else if (e === "audio-capture"){
-          toast("No se detecta micrófono en este dispositivo.");
-        } else toast("No se pudo dictar (" + e + "). Escribe la novedad.");
+          pararVoz("");
+          avisoDictado("No se detecta micrófono. Cierra otras apps que lo estén usando.");
+        } else {
+          pararVoz("");
+          avisoDictado("No se pudo dictar (" + e + "). Escribe la novedad o graba una nota de voz.");
+        }
       };
       rec.onend = function(){
-        if (grabando){ try{ rec.start(); return; }catch(e){} }   // reinicio: continuous no sirve
-        estadoMic(false);
+        if (!grabando){ estadoMic(false); return; }
+        /* Reiniciar sin control provoca un pitido por vuelta y pierde el audio.
+           Solo se reintenta si el dictado venía funcionando, y con tope. */
+        if (!huboResultado){
+          pararVoz("");
+          avisoDictado("No se escuchó nada. Toca «Hablar» otra vez y habla en cuanto suene el tono, " +
+                       "o escribe la novedad abajo.");
+          return;
+        }
+        reinicios++;
+        if (reinicios > 8){
+          pararVoz("");
+          avisoDictado("Pausa del dictado. Toca «Hablar» para seguir.");
+          return;
+        }
+        setTimeout(function(){
+          if (!grabando) return;
+          try{ rec.start(); }
+          catch(e){ pararVoz(""); avisoDictado("Toca «Hablar» para continuar."); }
+        }, 350);
       };
     }
     rec.lang = LANGS[langIdx] || "es-EC";
     textoFijo = ($("txtIn").value || "").trim();
     grabando = true;
     rec.start();
-  }catch(e){ grabando = false; estadoMic(false); toast("No se pudo iniciar el micrófono."); }
+  }catch(e){
+    grabando = false; estadoMic(false);
+    avisoDictado("No se pudo iniciar el micrófono. Puede que ya esté en uso por otra app.");
+  }
 }
 
 /* nota de voz grabada */
@@ -2206,6 +2269,7 @@ function tipoAudio(){
 var mr = null, mrStream = null, mrChunks = [], mrOn = false;
 function toggleAudio(){
   if (mrOn){ try{ mr.stop(); }catch(e){} return; }
+  if (grabando) pararVoz("");   /* el dictado y la grabación no pueden compartir el micrófono */
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.MediaRecorder){
     toast("Este navegador no permite grabar audio."); return;
   }
@@ -3149,25 +3213,72 @@ function pintarDiag(){
   }).join("");
 }
 function probarMic(){
-  var r = $("micRes");
-  if (!SR){ r.textContent = "Este navegador no tiene dictado. Prueba «Grabar nota de voz»."; return; }
-  r.textContent = "Pidiendo permiso… habla algo.";
-  pedirMicrofono().then(function(){
+  var r = $("micRes"), barra = $("nivelMic");
+  r.textContent = "Pidiendo permiso al teléfono…";
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
+    r.textContent = "Este navegador no da acceso al micrófono."; return;
+  }
+  navigator.mediaDevices.getUserMedia({audio:true}).then(function(st){
+    /* 1) ¿entra sonido? La barra lo demuestra sin depender de internet. */
+    var pico = 0, ctx = null, raf = null;
     try{
-      var t = new SR();
-      t.lang = S.cfg.lang || "es-EC"; t.interimResults = false; t.continuous = false;
-      t.onresult = function(e){ r.textContent = "Funciona. Escuché: «" + e.results[0][0].transcript + "»"; };
-      t.onerror = function(ev){
-        var e = ev.error;
-        r.textContent = (e === "not-allowed" || e === "service-not-allowed")
-          ? "El micrófono está bloqueado aquí. Abre el enlace directamente en Chrome o Safari."
-          : (e === "network" ? "Sin conexión: el dictado necesita internet."
-          : (e === "language-not-supported" ? "Ese idioma no está disponible. Prueba Español (México)."
-          : "Error de micrófono: " + e));
+      var AC = window.AudioContext || window.webkitAudioContext;
+      ctx = new AC();
+      var src = ctx.createMediaStreamSource(st);
+      var an = ctx.createAnalyser(); an.fftSize = 512;
+      src.connect(an);
+      var buf = new Uint8Array(an.fftSize);
+      barra.hidden = false;
+      var pintar = function(){
+        an.getByteTimeDomainData(buf);
+        var max = 0, i;
+        for (i = 0; i < buf.length; i++){ var d = Math.abs(buf[i] - 128); if (d > max) max = d; }
+        var pct = Math.min(100, Math.round(max / 128 * 260));
+        if (pct > pico) pico = pct;
+        barra.firstChild.style.width = pct + "%";
+        raf = requestAnimationFrame(pintar);
       };
-      t.start();
-      setTimeout(function(){ try{ t.stop(); }catch(e){} }, 7000);
-    }catch(e){ r.textContent = "No se pudo abrir el micrófono en este visor."; }
+      pintar();
+      r.textContent = "Habla ahora: la barra debe moverse.";
+    }catch(e){ r.textContent = "No se pudo medir el nivel de audio."; }
+
+    setTimeout(function(){
+      if (raf) cancelAnimationFrame(raf);
+      try{ st.getTracks().forEach(function(t){ t.stop(); }); }catch(e){}
+      try{ if (ctx) ctx.close(); }catch(e){}
+      barra.hidden = true;
+      var oido = pico > 12
+        ? "El micrófono SÍ capta sonido (nivel " + pico + "%)."
+        : "El micrófono no captó sonido. Revisa el permiso o acércate más.";
+      /* 2) ¿transcribe? Necesita internet, es una prueba aparte. */
+      if (!SR){ r.textContent = oido + " Este navegador no transcribe; usa «Grabar nota de voz»."; return; }
+      if (!navigator.onLine){ r.textContent = oido + " Sin internet no hay transcripción."; return; }
+      r.textContent = oido + " Ahora di una frase para probar la transcripción…";
+      try{
+        var t = new SR();
+        t.lang = S.cfg.lang || "es-EC"; t.interimResults = false; t.continuous = false;
+        var salio = false;
+        t.onresult = function(e){ salio = true; r.textContent = oido + " Transcripción OK: «" + e.results[0][0].transcript + "»"; };
+        t.onerror = function(ev){
+          salio = true;
+          var e = ev.error;
+          r.textContent = oido + " " + (
+            (e === "not-allowed" || e === "service-not-allowed") ? "La transcripción no tiene permiso aquí."
+            : e === "network" ? "Sin conexión para transcribir."
+            : e === "language-not-supported" ? "Ese idioma no está disponible: prueba Español (México)."
+            : e === "no-speech" ? "No se escuchó ninguna frase."
+            : "Error de transcripción: " + e);
+        };
+        t.onend = function(){ if (!salio) r.textContent = oido + " No llegó transcripción. Usa «Grabar nota de voz»."; };
+        t.start();
+        setTimeout(function(){ try{ t.stop(); }catch(e){} }, 8000);
+      }catch(e){ r.textContent = oido + " No se pudo abrir la transcripción."; }
+    }, 6000);
+  })["catch"](function(){
+    barra.hidden = true;
+    r.textContent = enMarco()
+      ? "El micrófono está bloqueado dentro de otra app. Abre ObraNote en Chrome."
+      : "El teléfono no dio permiso de micrófono. Habilítalo en los ajustes del navegador.";
   });
 }
 
