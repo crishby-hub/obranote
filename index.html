@@ -13,7 +13,8 @@
 <title>ObraNote AI</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700;800&family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<link rel="stylesheet" media="print" onload="this.media='all';this.onload=null" href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700;800&family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700;800&family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap"></noscript>
 <style>
 /* ── Tokens: claro (bare :root = paleta completa) ────────────────── */
 :root{
@@ -3089,18 +3090,43 @@ function guardarCfg(){
   rec = null;
   save();
 }
+var _exportando = false;
 function exportar(){
+  if (_exportando){ toast("La copia ya se está preparando…"); return; }
+  _exportando = true;
   toast("Preparando la copia con fotos…");
   var ids = [];
   S.regs.forEach(function(r){ (r.fotos || []).forEach(function(f){ ids.push(f); }); });
+
+  function fallo(motivo){
+    if (!_exportando) return;
+    _exportando = false;
+    clearTimeout(reloj);
+    avisoPersistente("⚠️ NO se pudo crear la copia (" + motivo + "). Tus datos siguen en el teléfono, " +
+      "pero NO tienes respaldo. Cierra otras apps, libera espacio e inténtalo otra vez. " +
+      "Si vuelve a fallar, envía los informes por WhatsApp uno por uno.");
+  }
+  var reloj = setTimeout(function(){ fallo("tardó demasiado"); }, 90000);
+
   Promise.all(ids.map(getFoto)).then(function(datos){
+    if (!_exportando) return;
     var fotos = {};
     ids.forEach(function(id, i){ if (datos[i]) fotos[id] = datos[i]; });
     var dump = JSON.stringify({ v:1, fecha:new Date().toISOString(), obras:S.obras, regs:S.regs, cfg:S.cfg, fotos:fotos });
     var blob = new Blob([dump], {type:"application/json"});
     var n = "obranote-copia-" + new Date().toISOString().slice(0,10) + ".json";
-    if (descargar(blob, n)) toast("Copia descargada (" + (blob.size/1048576).toFixed(1) + " MB). Las notas de voz no se incluyen.");
-    else toast("Este visor bloquea la descarga. Abre la app en el navegador.");
+    if (descargar(blob, n)){
+      _exportando = false; clearTimeout(reloj);
+      ocultarAviso();
+      toast("Copia descargada (" + (blob.size/1048576).toFixed(1) + " MB). Las notas de voz no se incluyen.");
+    } else {
+      fallo("el navegador bloqueó la descarga");
+    }
+  })["catch"](function(e){
+    var m = (e && (e.name === "QuotaExceededError" || /quota|memory|allocation/i.test(String(e.message || e))))
+      ? "memoria insuficiente: hay demasiadas fotos"
+      : "error al leer las fotos";
+    fallo(m);
   });
 }
 function importar(file){
@@ -3507,6 +3533,25 @@ function init(){
     if (f) importar(f);
   };
   $("btnWipe").onclick = borrarTodo;
+
+  /* ── F-1: service worker (solo el shell) ────────────────────
+     Rollback: abre la app con  ?sw=off  para desinstalarlo y borrar su caché. */
+  (function(){
+    if (!("serviceWorker" in navigator)) return;
+    if (location.protocol !== "http:" && location.protocol !== "https:") return;
+    if (/[?&]sw=off(&|$)/.test(location.search)){
+      navigator.serviceWorker.getRegistrations().then(function(rs){
+        return Promise.all(rs.map(function(r){ return r.unregister(); }));
+      }).then(function(){
+        if (!window.caches) return null;
+        return caches.keys().then(function(ks){
+          return Promise.all(ks.map(function(k){ return caches["delete"](k); }));
+        });
+      }).then(function(){ toast("Modo sin conexión desactivado."); })["catch"](function(){});
+      return;
+    }
+    navigator.serviceWorker.register("./sw.js")["catch"](function(){});
+  })();
 
   window.addEventListener("online", estadoRed);
   window.addEventListener("offline", estadoRed);
