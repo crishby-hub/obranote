@@ -442,6 +442,7 @@ dialog::backdrop{background:rgba(0,0,0,.55)}
           <span class="lb">Título del registro</span>
           <input id="i-titulo" type="text">
         </label>
+        <div id="detallesExtra">
         <div class="grid2">
           <label class="fld" id="f-ubic">
             <span class="lb">Ubicación <span class="det" id="d-ubic"></span></span>
@@ -479,10 +480,12 @@ dialog::backdrop{background:rgba(0,0,0,.55)}
             <option value="resuelto">Resuelto</option>
           </select>
         </label>
+        </div>
         <label class="fld">
           <span class="lb">Descripción</span>
           <textarea id="i-desc"></textarea>
         </label>
+        <button class="btn ghost sm" id="btnMasDetalles" hidden style="align-self:flex-start">＋ Más detalles</button>
         <div>
           <div class="eyebrow" style="margin-bottom:6px">Fotos adjuntas</div>
           <div class="thumbs" id="revThumbs"></div>
@@ -492,7 +495,7 @@ dialog::backdrop{background:rgba(0,0,0,.55)}
           </div>
           <div id="revAudio" style="margin-top:10px"></div>
         </div>
-        <p class="note">La app no inventa datos: solo ordena lo que dijiste. Si un campo dice «sin detectar», complétalo tú.</p>
+        <p class="note" id="notaRevision">La app no inventa datos: solo ordena lo que dijiste. Si un campo dice «sin detectar», complétalo tú.</p>
         <button class="btn danger wide" id="btnBorrarReg" hidden>Eliminar este registro</button>
       </div>
     </section>
@@ -514,6 +517,15 @@ dialog::backdrop{background:rgba(0,0,0,.55)}
       </div>
       <div id="paper-wrap"><div class="paper" id="paper"></div></div>
       <div class="btn-row no-print" style="margin-top:14px">
+        <div class="card" id="pedirEmpresa" hidden style="margin-bottom:12px">
+          <div class="eyebrow" style="margin-bottom:6px">Antes de enviar</div>
+          <p class="note" style="margin:0 0 8px">El informe sale con el nombre <b>«Tu empresa»</b>. Pon el tuyo y el cliente verá tu nombre.</p>
+          <input id="i-empresa-rapido" type="text" placeholder="Ej.: Construcciones Valdez" style="width:100%">
+          <div class="btn-row" style="margin-top:8px">
+            <button class="btn sm primary" id="btnGuardarEmpresa">Guardar</button>
+            <button class="btn sm ghost" id="btnOmitirEmpresa">Ahora no</button>
+          </div>
+        </div>
         <button class="btn primary big" id="btnEnviar">📎 Enviar informe en PDF</button>
         <button class="btn big" id="btnPdf">Guardar PDF</button>
       </div>
@@ -613,6 +625,7 @@ dialog::backdrop{background:rgba(0,0,0,.55)}
     <label class="fld"><span class="lb">Nombre de la obra</span><input id="o-nom" type="text" placeholder="Ej.: Edificio Aurora"></label>
     <label class="fld"><span class="lb">Dirección</span><input id="o-dir" type="text" placeholder="Ej.: Cumbayá, Av. Interoceánica"></label>
     <label class="fld"><span class="lb">Cliente</span><input id="o-cli" type="text" placeholder="Ej.: Inmobiliaria Andes"></label>
+    <label class="fld"><span class="lb">WhatsApp del cliente <span class="det">para cobrar</span></span><input id="o-tel" type="text" inputmode="tel" placeholder="Ej.: 0999123456"></label>
     <div class="btn-row">
       <button class="btn ghost" id="o-cancel">Cancelar</button>
       <button class="btn primary" id="o-save">Guardar</button>
@@ -1785,7 +1798,7 @@ function accionesDe(s){
   if (s === "captura")  return [{txt:"Organizar y revisar →", cls:"primary", fn:irRevision, arme:350}];
   /* Guardar compromete el registro: se arma más tarde para que un segundo
      toque impaciente sobre el botón anterior no salte la revisión. */
-  if (s === "revision") return [{txt:"Guardar registro", cls:"primary", fn:guardarRegistro, arme:1400}];
+  if (s === "revision") return [{txt:"Guardar registro", cls:"primary", fn:guardarRegistro, arme:700}];
   return [];
 }
 function go(s){
@@ -2471,10 +2484,33 @@ function irRevision(){
   marcaDet("f-urg","d-urg",p.det.urgencia);
   marcaDet("f-med","d-med",p.det.medida);
   marcaDet("f-plazo","d-plazo",p.det.plazo);
+  var algoDetectado = !!(p.det.ubicacion || p.det.gremio || p.det.tipo || p.det.urgencia || p.det.medida || p.det.plazo);
+  mostrarDetalles(algoDetectado);
   $("btnBorrarReg").hidden = true;
   $("backCaptura").textContent = "← Volver";
   pintarRevisionAdjuntos();
   go("revision");
+}
+/* S-1: la app solo detecta campos cuando hubo voz o texto.
+   Con fotos que llegaron por WhatsApp no hay voz: no tiene sentido
+   mostrar 9 campos vacíos. Se pliegan y quedan a un toque. */
+function mostrarDetalles(abrir){
+  var caja = $("detallesExtra"), b = $("btnMasDetalles");
+  if (!caja || !b) return;
+  caja.hidden = !abrir;
+  b.hidden = abrir;
+  b.textContent = "＋ Más detalles";
+  b.onclick = function(){ caja.hidden = false; b.hidden = true; };
+  var h = $("s-revision") ? $("s-revision").querySelector("h1") : null;
+  var sub = $("s-revision") ? $("s-revision").querySelector(".sub") : null;
+  if (h) h.textContent = abrir ? "Revisa antes de guardar" : "Ponle un título y guarda";
+  if (sub) sub.textContent = abrir
+    ? "Lo marcado en azul lo detectó la app. Tú decides si está bien."
+    : "Con esto basta. Si necesitas más campos, ábrelos abajo.";
+  var nota = $("notaRevision");
+  if (nota) nota.textContent = abrir
+    ? "La app no inventa datos: solo ordena lo que dijiste. Si un campo dice «sin detectar», complétalo tú."
+    : "Estas fotos llegaron sin nota de voz, así que no hay nada que ordenar. Pon un título y listo.";
 }
 function pintarRevisionAdjuntos(){
   pintarThumbs($("revThumbs"), borrador.fotos, true, pintarRevisionAdjuntos);
@@ -2612,6 +2648,10 @@ function renderInforme(){
   var rs = regsInforme(t);
   var hoy = new Date();
   var emp = S.cfg.empresa || "Tu empresa";
+  /* S-2: sin nombre de empresa el informe sale como «Tu empresa».
+     Se pregunta aquí, justo antes de enviarlo, no en Ajustes. */
+  var pe = $("pedirEmpresa");
+  if (pe) pe.hidden = !!(S.cfg.empresa || S.cfg.empresaOmitida);
   var resp = S.cfg.resp || "—";
 
   var srcsPorReg = [];
@@ -3412,6 +3452,7 @@ function abrirDialogoObra(o){
   obraEditando = o || null;
   $("dlgObraT").textContent = o ? "Editar obra" : "Nueva obra";
   $("o-nom").value = o ? o.nombre : "";
+  $("o-tel").value = o ? (o.telefono || "") : "";
   $("o-dir").value = o ? (o.direccion || "") : "";
   $("o-cli").value = o ? (o.cliente || "") : "";
   $("o-del").hidden = !o;
@@ -3444,9 +3485,10 @@ function init(){
       obraEditando.nombre = n;
       obraEditando.direccion = $("o-dir").value.trim();
       obraEditando.cliente = $("o-cli").value.trim();
+      obraEditando.telefono = $("o-tel").value.trim();
       save(); $("dlgObra").close(); pintarTopbar(); renderObra(); toast("Obra actualizada.");
     } else {
-      var o = { id:uid(), nombre:n, direccion:$("o-dir").value.trim(), cliente:$("o-cli").value.trim(), creado:Date.now() };
+      var o = { id:uid(), nombre:n, direccion:$("o-dir").value.trim(), cliente:$("o-cli").value.trim(), telefono:$("o-tel").value.trim(), creado:Date.now() };
       var curPrevio = S.cur;
       S.obras.unshift(o); S.cur = o.id;
       if (!save()){ S.obras.shift(); S.cur = curPrevio; pintarTopbar(); return; }
@@ -3533,6 +3575,21 @@ function init(){
     if (f) importar(f);
   };
   $("btnWipe").onclick = borrarTodo;
+
+  $("btnGuardarEmpresa").onclick = function(){
+    var v = $("i-empresa-rapido").value.trim();
+    if (!v){ toast("Escribe el nombre de tu empresa."); return; }
+    S.cfg.empresa = v;
+    if (!save()) return;
+    $("pedirEmpresa").hidden = true;
+    if ($("c-empresa")) $("c-empresa").value = v;
+    toast("Listo. Tus informes salen con «" + v + "».");
+    renderInforme();
+  };
+  $("btnOmitirEmpresa").onclick = function(){
+    S.cfg.empresaOmitida = true; save();
+    $("pedirEmpresa").hidden = true;
+  };
 
   /* ── F-1: service worker (solo el shell) ────────────────────
      Rollback: abre la app con  ?sw=off  para desinstalarlo y borrar su caché. */
