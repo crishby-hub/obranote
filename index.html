@@ -349,6 +349,18 @@ dialog::backdrop{background:rgba(0,0,0,.55)}
       <p class="eyebrow">Obras</p>
       <h1 class="title" tabindex="-1">Tus obras</h1>
       <p class="sub">Todo se guarda en este teléfono. Las fotos y el texto funcionan sin internet.</p>
+      <div class="card" id="setupInicial" hidden style="margin-top:16px">
+        <div class="eyebrow" style="margin-bottom:6px">Tus datos</div>
+        <p class="note" style="margin:0 0 10px">Se ponen una sola vez y salen en todos tus informes. Así el cliente ve tu empresa, no «Tu empresa».</p>
+        <label class="fld"><span class="lb">Nombre de la empresa</span><input id="su-empresa" type="text" placeholder="Ej.: Construcciones Valdez"></label>
+        <label class="fld"><span class="lb">Responsable</span><input id="su-resp" type="text" placeholder="Nombre y apellido"></label>
+        <label class="fld"><span class="lb">Teléfono / WhatsApp</span><input id="su-wa" type="text" inputmode="tel" placeholder="0999123456"></label>
+        <label class="fld"><span class="lb">RUC <span class="det">opcional</span></span><input id="su-ruc" type="text" inputmode="numeric" placeholder="1790012345001"></label>
+        <div class="btn-row" style="margin-top:10px">
+          <button class="btn primary" id="btnSetupGuardar">Guardar</button>
+          <button class="btn ghost" id="btnSetupOmitir">Ahora no</button>
+        </div>
+      </div>
       <div class="stack" id="obrasList" style="margin-top:16px"></div>
       <div class="btn-row" style="margin-top:16px">
         <button class="btn primary big" id="btnNuevaObra">+ Nueva obra</button>
@@ -547,7 +559,9 @@ dialog::backdrop{background:rgba(0,0,0,.55)}
       <div class="stack" style="margin-top:16px">
         <label class="fld"><span class="lb">Nombre de la empresa</span><input id="c-empresa" type="text" placeholder="Constructora …"></label>
         <label class="fld"><span class="lb">Responsable</span><input id="c-resp" type="text" placeholder="Nombre y apellido"></label>
-        <label class="fld"><span class="lb">Mi WhatsApp (opcional)</span><input id="c-wa" type="text" inputmode="tel" placeholder="5939…"></label>
+        <label class="fld"><span class="lb">Mi WhatsApp / teléfono</span><input id="c-wa" type="text" inputmode="tel" placeholder="5939…"></label>
+        <label class="fld"><span class="lb">RUC <span class="det">sale en el informe</span></span><input id="c-ruc" type="text" inputmode="numeric" placeholder="1790012345001"></label>
+        <label class="fld"><span class="lb">Dirección de la empresa</span><input id="c-dirEmpresa" type="text" placeholder="Ej.: Av. Amazonas N32-45, Quito"></label>
         <p class="note" style="margin:-4px 0 0">Solo se usa para el botón «Enviarme copia a mí». Los informes a clientes se envían al contacto que elijas en WhatsApp.</p>
         <label class="fld"><span class="lb">Idioma de dictado</span>
           <select id="c-lang">
@@ -1000,6 +1014,7 @@ dialog::backdrop{background:rgba(0,0,0,.55)}
     var regs = (d.registros && typeof d.registros.length === "number") ? d.registros : [];
 
     var empresa = texto(d.empresa);
+    var empresaLinea = texto(d.empresaLinea || "");
     var responsable = texto(d.responsable);
     var tituloDoc = texto(d.tituloDoc) || "Informe de obra";
     var oNombre = texto(obra.nombre);
@@ -1082,7 +1097,7 @@ dialog::backdrop{background:rgba(0,0,0,.55)}
 
       var yB = yA - 11.5;
       fill(GRIS);
-      txt(mayus(tituloDoc), F_REG, 8, X0, yB);
+      txt(empresaLinea ? (mayus(tituloDoc) + "  ·  " + empresaLinea) : mayus(tituloDoc), F_REG, 8, X0, yB);
       txtDer(oDir, F_REG, 8, X1, yB);
 
       var yC = yB - 10;
@@ -1548,7 +1563,7 @@ function getMini(id){
 }
 
 /* Estado */
-var S = { obras: [], regs: [], cfg: { empresa:"", resp:"", wa:"", lang:"es-EC" }, cur:null };
+var S = { obras: [], regs: [], cfg: { empresa:"", resp:"", wa:"", ruc:"", dirEmpresa:"", lang:"es-EC" }, cur:null };
 
 function load(){
   try{
@@ -1854,7 +1869,13 @@ function pintarTopbar(){
   var o = obraActual();
   $("obraNow").textContent = o ? o.nombre : "Sin obra seleccionada";
 }
+function pintarSetupInicial(){
+  var c = $("setupInicial"); if (!c) return;
+  /* Solo la primera vez: sin datos de empresa y sin haberlo saltado. */
+  c.hidden = !!(S.cfg.empresa || S.cfg.setupOmitido);
+}
 function renderObras(){
+  pintarSetupInicial();
   var box = $("obrasList"); box.innerHTML = "";
   if (!S.obras.length){
     box.innerHTML = '<div class="empty-state"><div class="ic">🏗️</div>' +
@@ -2642,6 +2663,14 @@ function nombreArchivo(t, o){
   return base + "_" + obra + "_" + f + ".pdf";
 }
 
+/* Los datos de la empresa se piden una sola vez y salen en cada informe. */
+function lineaEmpresa(){
+  var p = [];
+  if (S.cfg.ruc) p.push("RUC " + S.cfg.ruc);
+  if (S.cfg.wa) p.push("Tel. " + S.cfg.wa);
+  if (S.cfg.dirEmpresa) p.push(S.cfg.dirEmpresa);
+  return p.join("  ·  ");
+}
 function renderInforme(){
   var o = obraActual(); if (!o) return go("obras");
   var t = tipoInf, my = ++renderSeq;
@@ -2693,6 +2722,7 @@ function renderInforme(){
     rs.forEach(function(r, i){ fuentes[r.id] = srcsPorReg[i] || []; });
     $("paper").innerHTML =
       '<div class="ph-hd"><div><div class="co">' + esc(emp) + '</div>' +
+        (lineaEmpresa() ? '<div class="doc-t">' + esc(lineaEmpresa()) + '</div>' : '') +
         '<div class="doc-t">' + esc(TITULOS_INF[t]) + '</div></div>' +
         '<div style="text-align:right"><div class="mono" style="font-size:12px;font-weight:600">' + esc(o.nombre) + '</div>' +
         '<div class="doc-t">' + esc(o.direccion || "") + '</div>' +
@@ -2744,6 +2774,7 @@ function datosPDF(t){
   })).then(function(registros){
     return {
       empresa: S.cfg.empresa || "Informe de obra",
+      empresaLinea: lineaEmpresa(),
       responsable: S.cfg.resp || "",
       tituloDoc: TITULOS_INF[t],
       obra: { nombre:o.nombre, direccion:o.direccion || "", cliente:o.cliente || "" },
@@ -2826,6 +2857,7 @@ function textoInforme(t){
     L.push("");
   });
   L.push("Responsable: " + (S.cfg.resp || "—"));
+  if (lineaEmpresa()) L.push(lineaEmpresa());
   return L.join("\n");
 }
 var dlNs = null;
@@ -3075,6 +3107,7 @@ function prepararPDFRegistro(r){
     var hoy = new Date();
     var doc = {
       empresa: S.cfg.empresa || "Informe de obra",
+      empresaLinea: lineaEmpresa(),
       responsable: S.cfg.resp || "",
       tituloDoc: "Detalle de registro",
       obra: { nombre:o ? o.nombre : "", direccion:(o && o.direccion) || "", cliente:(o && o.cliente) || "" },
@@ -3105,6 +3138,8 @@ function enviarDetalle(){
 /* ── 12. Ajustes ───────────────────────────────────────────────── */
 function renderAjustes(){
   $("c-empresa").value = S.cfg.empresa || "";
+  $("c-ruc").value = S.cfg.ruc || "";
+  $("c-dirEmpresa").value = S.cfg.dirEmpresa || "";
   $("c-resp").value = S.cfg.resp || "";
   $("c-wa").value = S.cfg.wa || "";
   $("c-lang").value = S.cfg.lang || "es-EC";
@@ -3122,6 +3157,8 @@ function renderAjustes(){
 }
 function guardarCfg(){
   S.cfg.empresa = $("c-empresa").value.trim();
+  S.cfg.ruc = $("c-ruc").value.trim();
+  S.cfg.dirEmpresa = $("c-dirEmpresa").value.trim();
   S.cfg.resp = $("c-resp").value.trim();
   S.cfg.wa = $("c-wa").value.trim();
   S.cfg.lang = $("c-lang").value;
@@ -3564,7 +3601,7 @@ function init(){
   $("btnCopy").onclick = copiarTexto;
   $("btnPrint").onclick = imprimir;
 
-  ["c-empresa","c-resp","c-wa","c-lang"].forEach(function(id){
+  ["c-empresa","c-resp","c-wa","c-ruc","c-dirEmpresa","c-lang"].forEach(function(id){
     $(id).onchange = guardarCfg; $(id).onblur = guardarCfg;
   });
   $("btnProbarMic").onclick = probarMic;
@@ -3575,6 +3612,22 @@ function init(){
     if (f) importar(f);
   };
   $("btnWipe").onclick = borrarTodo;
+
+  $("btnSetupGuardar").onclick = function(){
+    var e = $("su-empresa").value.trim();
+    if (!e){ toast("Al menos pon el nombre de tu empresa."); return; }
+    S.cfg.empresa = e;
+    S.cfg.resp = $("su-resp").value.trim();
+    S.cfg.wa   = $("su-wa").value.trim();
+    S.cfg.ruc  = $("su-ruc").value.trim();
+    if (!save()) return;
+    $("setupInicial").hidden = true;
+    toast("Listo. Tus informes salen con «" + e + "».");
+  };
+  $("btnSetupOmitir").onclick = function(){
+    S.cfg.setupOmitido = true; save();
+    $("setupInicial").hidden = true;
+  };
 
   $("btnGuardarEmpresa").onclick = function(){
     var v = $("i-empresa-rapido").value.trim();
