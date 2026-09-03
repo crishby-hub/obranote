@@ -16,6 +16,7 @@
 <link rel="stylesheet" media="print" onload="this.media='all';this.onload=null" href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700;800&family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
 <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700;800&family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap"></noscript>
 <style>
+.pend-dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#F0B437;margin-right:6px;vertical-align:middle}
 /* ── Tokens: claro (bare :root = paleta completa) ────────────────── */
 :root{
   --bg:#E6E8E3; --surface:#FBFBF8; --surface-2:#EFF1EC;
@@ -534,6 +535,15 @@ dialog::backdrop{background:rgba(0,0,0,.55)}
       </div>
       <div id="paper-wrap"><div class="paper" id="paper"></div></div>
       <div class="btn-row no-print" style="margin-top:14px">
+        <div class="card" id="cajaCobro" style="margin-bottom:12px">
+          <div class="eyebrow" style="margin-bottom:6px">Monto de este trabajo <span class="det">opcional</span></div>
+          <p class="note" style="margin:0 0 8px">Si pones el monto, sale en el informe y la app recuerda si ya te pagaron.</p>
+          <div class="btn-row" style="align-items:center">
+            <span class="mono" id="simMoneda" style="font-size:18px;font-weight:700"></span>
+            <input id="i-monto" type="text" inputmode="decimal" placeholder="0.00" style="flex:1;min-width:0">
+          </div>
+          <div id="listaCobros" style="margin-top:10px"></div>
+        </div>
         <div class="card" id="pedirEmpresa" hidden style="margin-bottom:12px">
           <div class="eyebrow" style="margin-bottom:6px">Antes de enviar</div>
           <p class="note" style="margin:0 0 8px">El informe sale con el nombre <b>«Tu empresa»</b>. Pon el tuyo y el cliente verá tu nombre.</p>
@@ -1021,6 +1031,7 @@ dialog::backdrop{background:rgba(0,0,0,.55)}
 
     var empresa = texto(d.empresa);
     var empresaLinea = texto(d.empresaLinea || "");
+    var montoTotal = texto(d.montoTotal || "");
     var responsable = texto(d.responsable);
     var tituloDoc = texto(d.tituloDoc) || "Informe de obra";
     var oNombre = texto(obra.nombre);
@@ -1158,7 +1169,7 @@ dialog::backdrop{background:rgba(0,0,0,.55)}
     /* ---------- contenido ---------- */
     if (!regs.length) {
       fill(TINTA);
-      txt("Sin registros para este informe.", F_REG, 9.5, C2_X, y - 9);
+      txt(texto(d.vacioTxt || "Sin registros para este informe."), F_REG, 9.5, C2_X, y - 9);
       y -= 24;
     } else {
       var anchoNum = ("" + regs.length).length;
@@ -1182,6 +1193,12 @@ dialog::backdrop{background:rgba(0,0,0,.55)}
     (function () {
       var necesario = 42;
       if (necesario > espacio()){ sinBanda = true; nuevaPagina(); sinBanda = false; }
+      if (montoTotal){
+        y -= 18;
+        fill(TINTA);
+        txtDer("TOTAL A COBRAR:  " + montoTotal, F_BOLD, 11, X1, y);
+        y -= 6;
+      }
       y -= 26;
       var w = (X1 - X0 - 40) / 2;
       var xa = X0, xb = X0 + w + 40;
@@ -1572,14 +1589,14 @@ function getMini(id){
 }
 
 /* Estado */
-var S = { obras: [], regs: [], cfg: { empresa:"", resp:"", wa:"", ruc:"", dirEmpresa:"", moneda:"USD", lang:"es-EC" }, cur:null };
+var S = { obras: [], regs: [], cobros: [], cfg: { empresa:"", resp:"", wa:"", ruc:"", dirEmpresa:"", moneda:"USD", lang:"es-EC" }, cur:null };
 
 function load(){
   try{
     var raw = localStorage.getItem(LS_KEY);
     if (raw){
       var d = JSON.parse(raw);
-      S.obras = d.obras || []; S.regs = d.regs || [];
+      S.obras = d.obras || []; S.regs = d.regs || []; S.cobros = d.cobros || [];
       for (var k in (d.cfg || {})) S.cfg[k] = d.cfg[k];
       S.cur = d.cur || null;
     }
@@ -1587,7 +1604,7 @@ function load(){
 }
 function save(){
   try{
-    localStorage.setItem(LS_KEY, JSON.stringify({obras:S.obras, regs:S.regs, cfg:S.cfg, cur:S.cur}));
+    localStorage.setItem(LS_KEY, JSON.stringify({obras:S.obras, regs:S.regs, cobros:S.cobros, cfg:S.cfg, cur:S.cur}));
     ocultarAviso();
     return true;
   }catch(e){
@@ -1894,12 +1911,16 @@ function renderObras(){
   S.obras.forEach(function(o){
     var rs = regsDe(o.id);
     var urg = rs.filter(function(r){ return r.urgencia === "Alta" && r.estado === "abierto"; }).length;
+    var pend = pendientesDe(o.id), debe = totalPendiente(o.id);
     var b = document.createElement("button");
     b.className = "obra-card";
     b.innerHTML = '<div style="min-width:0"><div class="nm">' + esc(o.nombre) + '</div>' +
       '<div class="meta">' + esc(o.direccion || "Sin dirección") +
       (urg ? ' · <span style="color:var(--alta)">' + urg + ' urgente' + (urg>1?'s':'') + '</span>' : '') +
-      '</div></div><span class="count">' + rs.length + '</span>';
+      '</div>' +
+      (debe ? '<div class="meta" style="margin-top:3px"><span class="pend-dot"></span>' +
+              'Sin cobrar: <b>' + esc(fmtMonto(debe)) + '</b></div>' : '') +
+      '</div><span class="count">' + rs.length + '</span>';
     b.onclick = function(){ S.cur = o.id; save(); pintarTopbar(); filtro = "todos"; pintarFiltros(); go("obra"); };
     box.appendChild(b);
   });
@@ -2750,6 +2771,16 @@ var TIPOS_DEFECTO = ["Incidencia / defecto","Retrabajo","Seguridad"];
 var RE_IMG = /^data:image\/(?:jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=\s]+$/;
 function esImagenSegura(s){ return typeof s === "string" && s.length > 32 && RE_IMG.test(s); }
 
+/* Con la fecha real de la foto, un parte diario puede salir vacío
+   porque el trabajo fue otro día. Hay que decirlo, no dejar el hueco. */
+function motivoVacio(t){
+  var o = obraActual(); if (!o) return "Sin registros para este informe.";
+  var total = regsDe(o.id).length;
+  if (!total) return "Todavía no hay registros en esta obra.";
+  if (t === "diario") return "No hay trabajos con fecha de hoy. Los de otros días están en «Historial completo».";
+  if (t === "defectos") return "No hay defectos abiertos. Buena señal.";
+  return "Sin registros para este informe.";
+}
 function regsInforme(t){
   var o = obraActual(); if (!o) return [];
   var rs = regsDe(o.id).slice().sort(function(a,b){ return a.ts - b.ts; });
@@ -2787,6 +2818,33 @@ function fmtMonto(n){
   var v = Number(n || 0).toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
   return m.s + " " + v + " " + (S.cfg.moneda || "USD");
 }
+/* D-011/D-008: un solo total por informe enviado. Sin partidas ni IVA:
+   la app no calcula, solo guarda el número que el jefe ya tiene en la cabeza. */
+function cobrosDe(obraId){ return S.cobros.filter(function(c){ return c.obraId === obraId; }); }
+function pendientesDe(obraId){ return cobrosDe(obraId).filter(function(c){ return c.estado !== "pagado"; }); }
+function totalPendiente(obraId){
+  return pendientesDe(obraId).reduce(function(a, c){ return a + (Number(c.monto) || 0); }, 0);
+}
+function registrarCobro(obraId, monto, tipo){
+  var m = Number(monto) || 0;
+  if (!m) return null;
+  var c = { id: uid(), obraId: obraId, ts: Date.now(), monto: m, tipo: tipo || "", estado: "pendiente" };
+  S.cobros.push(c);
+  save();
+  return c;
+}
+function alternarPagado(id){
+  var c = null, i;
+  for (i = 0; i < S.cobros.length; i++) if (S.cobros[i].id === id) c = S.cobros[i];
+  if (!c) return;
+  c.estado = c.estado === "pagado" ? "pendiente" : "pagado";
+  c.pagadoTs = c.estado === "pagado" ? Date.now() : null;
+  save();
+  toast(c.estado === "pagado"
+    ? "Cobrado. Toca otra vez si te equivocaste."
+    : "Marcado como pendiente otra vez.");
+  renderObras();
+}
 function lineaEmpresa(){
   var p = [];
   if (S.cfg.ruc) p.push("RUC " + S.cfg.ruc);
@@ -2794,8 +2852,34 @@ function lineaEmpresa(){
   if (S.cfg.dirEmpresa) p.push(S.cfg.dirEmpresa);
   return p.join("  ·  ");
 }
+function montoInforme(){
+  var v = ($("i-monto") && $("i-monto").value || "").replace(/[^0-9.,]/g, "").replace(",", ".");
+  var n = parseFloat(v);
+  return (isFinite(n) && n > 0) ? n : 0;
+}
+function pintarCobros(){
+  var o = obraActual(); if (!o) return;
+  var sim = $("simMoneda"); if (sim) sim.textContent = monedaActual().s;
+  var box = $("listaCobros"); if (!box) return;
+  var cs = cobrosDe(o.id).slice().sort(function(a,b){ return b.ts - a.ts; });
+  if (!cs.length){ box.innerHTML = ""; return; }
+  box.innerHTML = '<div class="eyebrow" style="margin:2px 0 6px">Cobros de esta obra</div>';
+  cs.forEach(function(c){
+    var pagado = c.estado === "pagado";
+    var b = document.createElement("button");
+    b.className = "btn ghost sm";
+    b.style.cssText = "width:100%;justify-content:space-between;margin-bottom:6px;opacity:" + (pagado ? ".55" : "1");
+    b.innerHTML = '<span>' + (pagado ? '✓ ' : '<span class="pend-dot"></span>') +
+      new Date(c.ts).toLocaleDateString("es-EC",{day:"2-digit",month:"2-digit",year:"2-digit"}) +
+      '</span><span class="mono"><b>' + esc(fmtMonto(c.monto)) + '</b> · ' +
+      (pagado ? "cobrado" : "sin cobrar") + '</span>';
+    b.onclick = function(){ alternarPagado(c.id); pintarCobros(); };
+    box.appendChild(b);
+  });
+}
 function renderInforme(){
   var o = obraActual(); if (!o) return go("obras");
+  pintarCobros();
   var t = tipoInf, my = ++renderSeq;
   var rs = regsInforme(t);
   var hoy = new Date();
@@ -2809,7 +2893,7 @@ function renderInforme(){
   var srcsPorReg = [];
   var cadena = Promise.resolve("");
   if (!rs.length){
-    cadena = Promise.resolve('<tr><td colspan="4" style="padding:18px 0;color:#5a615a">Sin registros para este informe.</td></tr>');
+    cadena = Promise.resolve('<tr><td colspan="4" style="padding:18px 0;color:#5a615a">' + esc(motivoVacio(t)) + '</td></tr>');
   } else {
     cadena = Promise.all(rs.map(function(r, i){
       return Promise.all((r.fotos || []).map(getMini)).then(function(srcs){
@@ -2853,6 +2937,7 @@ function renderInforme(){
       '<table><thead><tr><th style="width:64px">Nº / fecha</th><th>Registro</th>' +
         '<th style="width:110px">Ubicación / gremio</th><th style="width:82px">Urgencia / estado</th></tr></thead>' +
       '<tbody>' + filas + '</tbody></table>' +
+      (montoInforme() ? '<div style="margin-top:10px;text-align:right;font-size:13px"><b>TOTAL A COBRAR: ' + esc(fmtMonto(montoInforme())) + '</b></div>' : '') +
       '<div class="firma"><div>Responsable de obra · ' + esc(resp) + '</div><div>Recibido por el cliente</div></div>' +
       '<div class="foot" style="display:block;text-align:center;font-size:9px;line-height:1.5">' +
         'Este documento no tiene validez tributaria. No reemplaza a la factura electrónica autorizada por el SRI.</div>' +
@@ -2900,6 +2985,8 @@ function datosPDF(t){
     return {
       empresa: S.cfg.empresa || "Informe de obra",
       empresaLinea: lineaEmpresa(),
+      montoTotal: montoInforme() ? fmtMonto(montoInforme()) : "",
+      vacioTxt: motivoVacio(tipoInf),
       responsable: S.cfg.resp || "",
       tituloDoc: TITULOS_INF[t],
       obra: { nombre:o.nombre, direccion:o.direccion || "", cliente:o.cliente || "" },
@@ -2971,7 +3058,7 @@ function textoInforme(t){
   L.push(o.nombre + (o.direccion ? " (" + o.direccion + ")" : ""));
   L.push(new Date().toLocaleDateString("es-EC",{weekday:"long",day:"2-digit",month:"long",year:"numeric"}));
   L.push("");
-  if (!rs.length) L.push("Sin registros para este informe.");
+  if (!rs.length) L.push(motivoVacio(t));
   rs.forEach(function(r, i){
     L.push((i+1) + ". " + r.titulo + (r.urgencia === "Alta" ? "  ⚠️ URGENTE" : ""));
     L.push("   " + String(r.descripcion || "").replace(/\n/g, "\n   "));
@@ -3233,6 +3320,8 @@ function prepararPDFRegistro(r){
     var doc = {
       empresa: S.cfg.empresa || "Informe de obra",
       empresaLinea: lineaEmpresa(),
+      montoTotal: montoInforme() ? fmtMonto(montoInforme()) : "",
+      vacioTxt: motivoVacio(tipoInf),
       responsable: S.cfg.resp || "",
       tituloDoc: "Detalle de registro",
       obra: { nombre:o ? o.nombre : "", direccion:(o && o.direccion) || "", cliente:(o && o.cliente) || "" },
@@ -3322,7 +3411,7 @@ function exportar(){
     if (!_exportando) return;
     var fotos = {};
     ids.forEach(function(id, i){ if (datos[i]) fotos[id] = datos[i]; });
-    var dump = JSON.stringify({ v:1, fecha:new Date().toISOString(), obras:S.obras, regs:S.regs, cfg:S.cfg, fotos:fotos });
+    var dump = JSON.stringify({ v:1, fecha:new Date().toISOString(), obras:S.obras, regs:S.regs, cobros:S.cobros, cfg:S.cfg, fotos:fotos });
     var blob = new Blob([dump], {type:"application/json"});
     var n = "obranote-copia-" + new Date().toISOString().slice(0,10) + ".json";
     if (descargar(blob, n)){
@@ -3761,6 +3850,27 @@ function init(){
     S.cfg.setupOmitido = true; save();
     $("setupInicial").hidden = true;
   };
+
+  /* El monto se ve en la hoja A4 mientras se escribe. */
+  var tMonto = null;
+  $("i-monto").oninput = function(){
+    clearTimeout(tMonto);
+    tMonto = setTimeout(function(){ if (pantalla === "informe") renderInforme(); }, 450);
+  };
+  /* Al enviar o guardar el PDF con monto, la app lo anota como cobro pendiente. */
+  function anotarCobroSiHay(){
+    var m = montoInforme(); if (!m) return;
+    var o = obraActual(); if (!o) return;
+    registrarCobro(o.id, m, TITULOS_INF[tipoInf] || "");
+    $("i-monto").value = "";
+    pintarCobros(); renderInforme();
+    toast("Anotado: " + fmtMonto(m) + " sin cobrar.");
+  }
+  ["btnEnviar","btnPdf"].forEach(function(id){
+    var b = $(id); if (!b) return;
+    var previo = b.onclick;
+    b.onclick = function(){ if (previo) previo.apply(this, arguments); setTimeout(anotarCobroSiHay, 900); };
+  });
 
   $("btnGuardarEmpresa").onclick = function(){
     var v = $("i-empresa-rapido").value.trim();
