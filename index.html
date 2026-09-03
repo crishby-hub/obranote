@@ -477,8 +477,8 @@ dialog::backdrop{background:rgba(0,0,0,.55)}
         </div>
         <div class="grid2">
           <label class="fld" id="f-med">
-            <span class="lb">Cantidad <span class="det" id="d-med"></span></span>
-            <input id="i-med" type="text" placeholder="Sin detectar">
+            <span class="lb">Cantidad / medida <span class="det" id="d-med"></span></span>
+            <input id="i-med" type="text" placeholder="Ej.: 15 m2, 3 sacos">
           </label>
           <label class="fld" id="f-plazo">
             <span class="lb">Plazo <span class="det" id="d-plazo"></span></span>
@@ -562,6 +562,7 @@ dialog::backdrop{background:rgba(0,0,0,.55)}
         <label class="fld"><span class="lb">Mi WhatsApp / teléfono</span><input id="c-wa" type="text" inputmode="tel" placeholder="5939…"></label>
         <label class="fld"><span class="lb">RUC <span class="det">sale en el informe</span></span><input id="c-ruc" type="text" inputmode="numeric" placeholder="1790012345001"></label>
         <label class="fld"><span class="lb">Dirección de la empresa</span><input id="c-dirEmpresa" type="text" placeholder="Ej.: Av. Amazonas N32-45, Quito"></label>
+        <label class="fld"><span class="lb">Moneda <span class="det">para los montos</span></span><select id="c-moneda"></select></label>
         <p class="note" style="margin:-4px 0 0">Solo se usa para el botón «Enviarme copia a mí». Los informes a clientes se envían al contacto que elijas en WhatsApp.</p>
         <label class="fld"><span class="lb">Idioma de dictado</span>
           <select id="c-lang">
@@ -1563,7 +1564,7 @@ function getMini(id){
 }
 
 /* Estado */
-var S = { obras: [], regs: [], cfg: { empresa:"", resp:"", wa:"", ruc:"", dirEmpresa:"", lang:"es-EC" }, cur:null };
+var S = { obras: [], regs: [], cfg: { empresa:"", resp:"", wa:"", ruc:"", dirEmpresa:"", moneda:"USD", lang:"es-EC" }, cur:null };
 
 function load(){
   try{
@@ -2664,6 +2665,25 @@ function nombreArchivo(t, o){
 }
 
 /* Los datos de la empresa se piden una sola vez y salen en cada informe. */
+/* Monedas de la región. El símbolo se usará cuando el informe lleve monto. */
+var MONEDAS = {
+  USD:{s:"$",  n:"Dólar (USD) — Ecuador, Panamá, El Salvador"},
+  PEN:{s:"S/", n:"Sol (PEN) — Perú"},
+  COP:{s:"$",  n:"Peso colombiano (COP)"},
+  MXN:{s:"$",  n:"Peso mexicano (MXN)"},
+  CLP:{s:"$",  n:"Peso chileno (CLP)"},
+  ARS:{s:"$",  n:"Peso argentino (ARS)"},
+  BOB:{s:"Bs", n:"Boliviano (BOB)"},
+  GTQ:{s:"Q",  n:"Quetzal (GTQ) — Guatemala"},
+  DOP:{s:"RD$",n:"Peso dominicano (DOP)"},
+  EUR:{s:"€",  n:"Euro (EUR) — España"}
+};
+function monedaActual(){ return MONEDAS[S.cfg.moneda] || MONEDAS.USD; }
+function fmtMonto(n){
+  var m = monedaActual();
+  var v = Number(n || 0).toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  return m.s + " " + v + " " + (S.cfg.moneda || "USD");
+}
 function lineaEmpresa(){
   var p = [];
   if (S.cfg.ruc) p.push("RUC " + S.cfg.ruc);
@@ -3140,6 +3160,13 @@ function renderAjustes(){
   $("c-empresa").value = S.cfg.empresa || "";
   $("c-ruc").value = S.cfg.ruc || "";
   $("c-dirEmpresa").value = S.cfg.dirEmpresa || "";
+  var selM = $("c-moneda");
+  if (selM && !selM.options.length){
+    Object.keys(MONEDAS).forEach(function(k){
+      var o = document.createElement("option"); o.value = k; o.textContent = MONEDAS[k].n; selM.appendChild(o);
+    });
+  }
+  if (selM) selM.value = S.cfg.moneda || "USD";
   $("c-resp").value = S.cfg.resp || "";
   $("c-wa").value = S.cfg.wa || "";
   $("c-lang").value = S.cfg.lang || "es-EC";
@@ -3159,6 +3186,7 @@ function guardarCfg(){
   S.cfg.empresa = $("c-empresa").value.trim();
   S.cfg.ruc = $("c-ruc").value.trim();
   S.cfg.dirEmpresa = $("c-dirEmpresa").value.trim();
+  S.cfg.moneda = $("c-moneda").value || "USD";
   S.cfg.resp = $("c-resp").value.trim();
   S.cfg.wa = $("c-wa").value.trim();
   S.cfg.lang = $("c-lang").value;
@@ -3601,7 +3629,7 @@ function init(){
   $("btnCopy").onclick = copiarTexto;
   $("btnPrint").onclick = imprimir;
 
-  ["c-empresa","c-resp","c-wa","c-ruc","c-dirEmpresa","c-lang"].forEach(function(id){
+  ["c-empresa","c-resp","c-wa","c-ruc","c-dirEmpresa","c-moneda","c-lang"].forEach(function(id){
     $(id).onchange = guardarCfg; $(id).onblur = guardarCfg;
   });
   $("btnProbarMic").onclick = probarMic;
