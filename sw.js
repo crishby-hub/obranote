@@ -1,7 +1,7 @@
 /* ObraNote — service worker. Cachea SOLO el shell (index.html).
    Las fotos y notas de voz viven en IndexedDB y NO pasan por aquí.
    Al desplegar una versión nueva: sube el número de VERSION. */
-var VERSION = "obranote-shell-v4";
+var VERSION = "obranote-shell-v5";
 var SHELL = ["./", "./index.html"];
 
 self.addEventListener("install", function(e){

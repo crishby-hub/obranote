@@ -454,6 +454,11 @@ dialog::backdrop{background:rgba(0,0,0,.55)}
           <span class="lb">Título del registro</span>
           <input id="i-titulo" type="text">
         </label>
+        <div id="f-fecha" class="fld">
+          <span class="lb">Fecha del trabajo <span class="det" id="d-fecha"></span></span>
+          <div id="fechaFija" class="mono" style="padding:6px 0;font-size:15px"></div>
+          <input id="i-fecha" type="date" hidden>
+        </div>
         <div id="detallesExtra">
         <div class="grid2">
           <label class="fld" id="f-ubic">
@@ -1134,6 +1139,9 @@ dialog::backdrop{background:rgba(0,0,0,.55)}
       else izq = oCli || oNombre;
       txt(izq, F_REG, 7.5, X0, Y_FOOT_TXT);
       txtDer("Página " + idx + " de " + total, F_REG, 7.5, X1, Y_FOOT_TXT);
+      /* Aviso tributario: el informe no es una factura. */
+      txt("Este documento no tiene validez tributaria. No reemplaza a la factura electrónica autorizada por el SRI.",
+          F_REG, 6.5, X0, Y_FOOT_TXT - 8);
       pg = save;
     }
 
@@ -1942,7 +1950,7 @@ function pintarRegs(){
 /* ── 7. Captura ────────────────────────────────────────────────── */
 var borrador = null;
 var LS_DRAFT = "obranote.draft";
-function nuevoBorrador(){ borrador = { editId:null, fotos:[], audio:null, texto:"", rapido:{} }; }
+function nuevoBorrador(){ borrador = { editId:null, fotos:[], audio:null, texto:"", rapido:{}, fechaFoto:null, fuenteFecha:null }; }
 function olvidarBorrador(){ nuevoBorrador(); try{ localStorage.removeItem(LS_DRAFT); }catch(e){} }
 function guardarBorrador(){
   try{
@@ -2045,6 +2053,61 @@ function pintarAudio(box, id, borrable){
 }
 
 /* fotos */
+/* F-8: la fecha del registro debe ser la del trabajo, no la del día en que
+   el jefe subió la foto. Se lee EXIF (foto de cámara). WhatsApp borra el EXIF,
+   así que ahí caemos a la fecha del archivo y se le pregunta al usuario. */
+function fechaExif(file){
+  return new Promise(function(res){
+    try{
+      var fr = new FileReader();
+      fr.onerror = function(){ res(null); };
+      fr.onload = function(){
+        try{
+          var dv = new DataView(fr.result);
+          if (dv.byteLength < 16 || dv.getUint16(0) !== 0xFFD8) return res(null);
+          var off = 2, fin = dv.byteLength;
+          while (off < fin - 4){
+            if (dv.getUint8(off) !== 0xFF) { off++; continue; }
+            var marca = dv.getUint8(off + 1), len = dv.getUint16(off + 2);
+            if (marca === 0xE1 && dv.getUint32(off + 4) === 0x45786966){
+              var t = off + 10;
+              var le = dv.getUint16(t) === 0x4949;
+              var g16 = function(o){ return dv.getUint16(o, le); };
+              var g32 = function(o){ return dv.getUint32(o, le); };
+              var ifd = t + g32(t + 4), n = g16(ifd), i, e, exifOff = 0;
+              for (i = 0; i < n; i++){ e = ifd + 2 + i * 12; if (g16(e) === 0x8769) exifOff = t + g32(e + 8); }
+              if (!exifOff) return res(null);
+              var n2 = g16(exifOff);
+              for (i = 0; i < n2; i++){
+                e = exifOff + 2 + i * 12;
+                if (g16(e) === 0x9003){
+                  var p2 = t + g32(e + 8), str = "";
+                  for (var k = 0; k < 19; k++) str += String.fromCharCode(dv.getUint8(p2 + k));
+                  var m = str.match(/^(\d{4}):(\d{2}):(\d{2}) (\d{2}):(\d{2}):(\d{2})/);
+                  if (m) return res(new Date(+m[1], +m[2]-1, +m[3], +m[4], +m[5], +m[6]).getTime());
+                  return res(null);
+                }
+              }
+              return res(null);
+            }
+            if (marca === 0xDA) break;
+            off += 2 + len;
+          }
+          res(null);
+        }catch(e){ res(null); }
+      };
+      fr.readAsArrayBuffer(file.slice(0, 131072));
+    }catch(e){ res(null); }
+  });
+}
+function fechaDeFoto(file){
+  return fechaExif(file).then(function(ts){
+    if (ts) return { ts: ts, fuente: "exif" };
+    var lm = file && file.lastModified;
+    if (lm && lm < Date.now() + 86400000) return { ts: lm, fuente: "archivo" };
+    return { ts: null, fuente: null };
+  });
+}
 function comprimir(file){
   return new Promise(function(res){
     var fr = new FileReader();
@@ -2078,7 +2141,12 @@ function anadirFotos(files, destino, alTerminar){
   var cadena = Promise.resolve();
   files.forEach(function(f){
     cadena = cadena.then(function(){
-      return comprimir(f).then(function(d){
+      return fechaDeFoto(f).then(function(fe){
+        if (fe.ts && (!borrador.fechaFoto || fe.ts < borrador.fechaFoto)){
+          borrador.fechaFoto = fe.ts; borrador.fuenteFecha = fe.fuente;
+        }
+        return comprimir(f);
+      }).then(function(d){
         if (!d) return;
         var id = uid();
         return putBlob(id, d.full).then(function(){
@@ -2506,6 +2574,7 @@ function irRevision(){
   marcaDet("f-urg","d-urg",p.det.urgencia);
   marcaDet("f-med","d-med",p.det.medida);
   marcaDet("f-plazo","d-plazo",p.det.plazo);
+  ponerFechaRevision();
   var algoDetectado = !!(p.det.ubicacion || p.det.gremio || p.det.tipo || p.det.urgencia || p.det.medida || p.det.plazo);
   mostrarDetalles(algoDetectado);
   $("btnBorrarReg").hidden = true;
@@ -2516,6 +2585,40 @@ function irRevision(){
 /* S-1: la app solo detecta campos cuando hubo voz o texto.
    Con fotos que llegaron por WhatsApp no hay voz: no tiene sentido
    mostrar 9 campos vacíos. Se pliegan y quedan a un toque. */
+/* F-8: si la foto trae fecha (EXIF), la usamos y la mostramos fija.
+   Si no la trae (típico de fotos que llegaron por WhatsApp), preguntamos. */
+function aISO(ts){ var d = new Date(ts); var z = function(n){ return (n<10?"0":"")+n; };
+  return d.getFullYear() + "-" + z(d.getMonth()+1) + "-" + z(d.getDate()); }
+function ponerFechaRevision(){
+  var fija = $("fechaFija"), inp = $("i-fecha"), det = $("d-fecha"), caja = $("f-fecha");
+  if (!fija || !inp) return;
+  var ts = borrador.fechaFoto || null;
+  var seguro = borrador.fuenteFecha === "exif";
+  var usar = ts || Date.now();
+  inp.value = aISO(usar);
+  inp.max = aISO(Date.now());
+  var txt = new Date(usar).toLocaleDateString("es-EC",{weekday:"long",day:"2-digit",month:"long",year:"numeric"});
+  if (seguro){
+    fija.hidden = false; inp.hidden = true;
+    fija.textContent = txt;
+    det.textContent = "de la foto";
+    caja.classList.add("det-on");
+  } else {
+    /* sin EXIF no podemos afirmar el día: que lo confirme el usuario */
+    fija.hidden = true; inp.hidden = false;
+    det.textContent = borrador.fechaFoto ? "revísala" : "hoy";
+    caja.classList.remove("det-on");
+  }
+}
+function fechaRegistro(){
+  var inp = $("i-fecha");
+  if (inp && !inp.hidden && inp.value){
+    var d = new Date(inp.value + "T12:00:00");
+    if (!isNaN(d.getTime())) return d.getTime();
+  }
+  if (borrador.fechaFoto) return borrador.fechaFoto;
+  return Date.now();
+}
 function mostrarDetalles(abrir){
   var caja = $("detallesExtra"), b = $("btnMasDetalles");
   if (!caja || !b) return;
@@ -2587,7 +2690,7 @@ function guardarRegistro(){
     if (!save()){ S.regs[idxR] = previo; return; }
     toast("Registro actualizado.");
   } else {
-    creado = { id: uid(), obraId: o.id, ts: Date.now(), autor: S.cfg.resp || "" };
+    creado = { id: uid(), obraId: o.id, ts: fechaRegistro(), autor: S.cfg.resp || "" };
     for (var k3 in datos) creado[k3] = datos[k3];
     S.regs.push(creado);
     if (!save()){ S.regs.pop(); return; }
@@ -2715,7 +2818,7 @@ function renderInforme(){
         if (r.fotos && r.fotos.length){
           imgs = '<div class="pimgs">' + srcs.map(function(s, k){
             return esImagenSegura(s)
-              ? '<img data-foto="' + esc(r.id) + ':' + k + '" alt="Evidencia fotográfica">'
+              ? '<img data-foto="' + esc(r.id) + ':' + k + '" alt="Foto del registro">'
               : '<div class="pfalta">Foto no disponible</div>';
           }).join("") + '</div>';
         }
@@ -2751,6 +2854,8 @@ function renderInforme(){
         '<th style="width:110px">Ubicación / gremio</th><th style="width:82px">Urgencia / estado</th></tr></thead>' +
       '<tbody>' + filas + '</tbody></table>' +
       '<div class="firma"><div>Responsable de obra · ' + esc(resp) + '</div><div>Recibido por el cliente</div></div>' +
+      '<div class="foot" style="display:block;text-align:center;font-size:9px;line-height:1.5">' +
+        'Este documento no tiene validez tributaria. No reemplaza a la factura electrónica autorizada por el SRI.</div>' +
       '<div class="foot"><span>' + esc(o.cliente || "Cliente") + ' · ' + esc(o.nombre) + '</span>' +
         '<span>' + rs.length + ' registro' + (rs.length === 1 ? "" : "s") + ' · generado ' +
         hoy.toLocaleString("es-EC",{day:"2-digit",month:"2-digit",year:"numeric",hour:"2-digit",minute:"2-digit"}) + '</span></div>';
@@ -3109,7 +3214,7 @@ function abrirDetalle(id){
     getFoto(fid).then(function(src){
       if (esImagenSegura(src)){
         var im = document.createElement("img");
-        im.alt = "Evidencia fotográfica"; im.src = src;
+        im.alt = "Foto del registro"; im.src = src;
         box.replaceChild(im, hueco);
       } else hueco.textContent = "Foto no disponible";
     });
